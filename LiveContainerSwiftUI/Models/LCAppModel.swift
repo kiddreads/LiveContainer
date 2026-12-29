@@ -464,6 +464,17 @@ public class LCAppModel: NSObject, ObservableObject {
             }
         }
         
+        // TweakLoader loads <tweaks root>/global into every app, also into apps without their own tweak folder
+        let globalTweakFolder = (appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath).appendingPathComponent("global")
+        if FileManager.default.fileExists(atPath: globalTweakFolder.path) {
+            do {
+                try await LCUtils.signTweaks(tweakFolderUrl: globalTweakFolder, force: force, progressHandler: observeSigning)
+            } catch {
+                // TweakLoader reports tweaks which fail to load, so don't block the launch here
+                LCDiagLog.error(.signing, "failed to sign global tweaks: \(error.localizedDescription)")
+            }
+        }
+        
         // sign its tweak
         guard let tweakFolder = appInfo.tweakFolder else {
             return
@@ -475,7 +486,7 @@ public class LCAppModel: NSObject, ObservableObject {
         } else {
             tweakFolderUrl = LCPath.tweakPath.appendingPathComponent(tweakFolder)
         }
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force, progressHandler: observeSigning)
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force, recursive: true, progressHandler: observeSigning)
         
         // sign global tweak
         try await LCUtils.signTweaks(tweakFolderUrl: LCPath.tweakPath, force: force, progressHandler: observeSigning)

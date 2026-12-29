@@ -1,3 +1,4 @@
+// Modified 2026-12 for a personal build.
 @import CommonCrypto;
 @import MachO;
 
@@ -6,6 +7,7 @@
 #import "LCAppInfo.h"
 #import "LCUtils.h"
 #import "../../LiveContainer/LCSharedUtils.h"
+#import "../../LiveContainer/Tweaks/LCDiagLog.h"
 
 
 @implementation LCAppInfo
@@ -296,6 +298,15 @@
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void(^)(bool success, NSString* errorInfo))completetionHandler progressHandler:(void(^)(NSProgress* progress))progressHandler forceSign:(BOOL)forceSign {
     [NSUserDefaults.standardUserDefaults setObject:@(YES) forKey:@"SigningInProgress"];
     NSString *appPath = self.bundlePath;
+    void (^callerHandler)(bool, NSString*) = completetionHandler;
+    completetionHandler = ^(bool success, NSString *errorInfo) {
+        if (errorInfo) {
+            LCLogError(LCLogCategorySigning, @"patch/sign %@: success %d, %@", appPath.lastPathComponent, success, errorInfo);
+        } else {
+            LCLog(LCLogCategorySigning, @"patch/sign %@: success %d", appPath.lastPathComponent, success);
+        }
+        callerHandler(success, errorInfo);
+    };
 
     NSMutableDictionary *info = _info;
     NSMutableDictionary *infoPlist = _infoPlist;
@@ -314,9 +325,21 @@
         // copy-delete-move to avoid EXC_BAD_ACCESS (SIGKILL - CODESIGNING)
         NSString *backupPath = [NSString stringWithFormat:@"%@/%@_LiveContainerPatchBackUp", appPath, _infoPlist[@"CFBundleExecutable"]];
         NSError *err;
-        [fm copyItemAtPath:execPath toPath:backupPath error:&err];
-        [fm removeItemAtPath:execPath error:&err];
-        [fm moveItemAtPath:backupPath toPath:execPath error:&err];
+        // restore the executable if the app was killed between delete and move last time
+        if (![fm fileExistsAtPath:execPath] && [fm fileExistsAtPath:backupPath]) {
+            [fm moveItemAtPath:backupPath toPath:execPath error:&err];
+        }
+        [fm removeItemAtPath:backupPath error:nil];
+        if ([fm copyItemAtPath:execPath toPath:backupPath error:&err]) {
+            [fm removeItemAtPath:execPath error:&err];
+            [fm moveItemAtPath:backupPath toPath:execPath error:&err];
+        } else if ([fm fileExistsAtPath:execPath]) {
+            // e.g. the disk is full. Never delete the executable without a copy of it
+            [fm removeItemAtPath:backupPath error:nil];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            completetionHandler(NO, err.localizedDescription);
+            return;
+        }
     }
     
     bool is32bit = false;
@@ -370,6 +393,7 @@
     }
 
     if (!LCSharedUtils.certificatePassword || self.is32bit || self.dontSign) {
+        LCLog(LCLogCategorySigning, @"%@: signing skipped (certificate %d, 32-bit %d, do not sign %d)", appPath.lastPathComponent, LCSharedUtils.certificatePassword != nil, self.is32bit, self.dontSign);
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
         completetionHandler(YES, nil);
         return;
@@ -393,6 +417,7 @@
         return;
     }
     
+    [LCDiagLog breadcrumb:[NSString stringWithFormat:@"signing app %@", appPath.lastPathComponent]];
     NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
     NSProgress *progress = [LCUtils signAppBundleWithURL:appPathURL completionHandler:^(BOOL success, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -422,6 +447,7 @@
 
         // copy remove rename
         NSString *executable = plist[@"CFBundleExecutable"];
+        if (![executable isKindOfClass:NSString.class] || executable.length == 0) continue;
         NSString *path = [bundlePath stringByAppendingPathComponent:executable];
         NSString *temporaryPath = [path stringByAppendingString:@".lcpatch"];
         NSError *fileError = nil;

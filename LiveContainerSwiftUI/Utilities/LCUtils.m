@@ -1,3 +1,4 @@
+// Modified 2026-12 for a personal build.
 @import Darwin;
 @import MachO;
 @import UIKit;
@@ -10,6 +11,7 @@
 #import "LCAppInfo.h"
 #import "../MultitaskSupport/DecoratedAppSceneViewController.h"
 #import "../codesign/CodeSigner.h"
+#import "../../LiveContainer/Tweaks/LCDiagLog.h"
 #import "LiveContainerSwiftUI-Swift.h"
 
 // make SFSafariView happy and open data: URLs
@@ -212,33 +214,33 @@
     NSString *path = NSTemporaryDirectory();
     [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *tmpLibPath = [path stringByAppendingPathComponent:@"TestJITLess.dylib"];
-    [NSFileManager.defaultManager copyItemAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TestJITLess.dylib"] toPath:tmpLibPath error:nil];
+    // a copy left by an interrupted test must not be tested instead of the bundled library
+    [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
+    NSError *copyError = nil;
+    if(![NSFileManager.defaultManager copyItemAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TestJITLess.dylib"] toPath:tmpLibPath error:&copyError]) {
+        LCLogError(LCLogCategorySigning, @"JIT-less test: cannot copy the test library: %@", copyError.localizedDescription);
+        completionHandler(NO, copyError);
+        return;
+    }
 
-    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-    __block bool signSuccess = false;
-    __block NSError* signError = nil;
-    
-    // Sign the test app bundle
-
+    // Sign the test app bundle, without blocking the calling (main) thread while signing
+    [LCDiagLog breadcrumb:@"JIT-less test: signing"];
     [LCUtils signFilesWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
-                  completionHandler:^(BOOL success, NSError *_Nullable error) {
-        signSuccess = success;
-        signError = error;
-        dispatch_semaphore_signal(sema);
+                  completionHandler:^(BOOL signSuccess, NSError *_Nullable signError) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if(!signSuccess) {
+                LCLogError(LCLogCategorySigning, @"JIT-less test: signing failed: %@", signError.localizedDescription);
+                completionHandler(NO, signError);
+            } else if (checkCodeSignature([tmpLibPath UTF8String])) {
+                LCLog(LCLogCategorySigning, @"JIT-less test passed");
+                completionHandler(YES, signError);
+            } else {
+                LCLogError(LCLogCategorySigning, @"JIT-less test: the signed library was rejected by the kernel");
+                completionHandler(NO, [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);
+            }
+            [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
+        });
     }];
-
-    dispatch_semaphore_wait(sema, DISPATCH_TIME_FOREVER);
-    
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if(!signSuccess) {
-            completionHandler(NO, signError);
-        } else if (checkCodeSignature([tmpLibPath UTF8String])) {
-            completionHandler(YES, signError);
-        } else {
-            completionHandler(NO, [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);
-        }
-        [NSFileManager.defaultManager removeItemAtPath:tmpLibPath error:nil];
-    });
 }
 
 + (NSURL *)archiveIPAWithBundleName:(NSString*)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error {

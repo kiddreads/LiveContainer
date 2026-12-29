@@ -16,6 +16,7 @@
 #import <errno.h>
 #import <stdio.h>
 #import "AppleCerts.h"
+#import "../../LiveContainer/Tweaks/LCDiagLog.h"
 
 CFArrayRef SecCertificateCopyOrganizationalUnit(SecCertificateRef certificate);
 CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate);
@@ -189,9 +190,11 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     NSError *error;
     SecIdentityRef identity = copyPKCS12Identity(data, password, &error);
     if (!identity) {
+        LCLogError(LCLogCategorySigning, @"cannot load signing identity: %@", error.localizedDescription);
         completion(NO, error);
         return;
     }
+    LCLog(LCLogCategorySigning, @"signing %lu file(s)", (unsigned long)files.count);
 
     NSDictionary *parameters = @{
         (__bridge id)kSecCodeSignerIdentity: CFBridgingRelease(identity),
@@ -201,15 +204,18 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     NSMutableArray<NSString *> *failures = [NSMutableArray array];
     for (NSURL *url in files) {
         @autoreleasepool {
+            [LCDiagLog breadcrumb:[@"signing " stringByAppendingString:url.path]];
             fixMachO(url);
             NSError *fileError = signFile(url, parameters);
             if (fileError) {
+                LCLogError(LCLogCategorySigning, @"signing failed for %@: %@", url.path, fileError.localizedDescription);
                 [failures addObject:[NSString stringWithFormat:@"%@: %@", url.path, fileError.localizedDescription]];
             }
             progress.completedUnitCount++;
         }
     }
 
+    LCLog(LCLogCategorySigning, @"signing finished, %lu failure(s)", (unsigned long)failures.count);
     if (failures.count) {
         completion(NO, [NSError errorWithDomain:NSOSStatusErrorDomain code:errSecCSUnsigned
                                         userInfo:@{NSLocalizedDescriptionKey: [failures componentsJoinedByString:@"\n"]}]);

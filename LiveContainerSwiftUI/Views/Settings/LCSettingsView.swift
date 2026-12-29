@@ -3,6 +3,7 @@
 //  LiveContainerSwiftUI
 //
 //  Created by s s on 2024/8/21.
+//  Modified 2026-12 for a personal build.
 //
 
 import Foundation
@@ -579,19 +580,46 @@ struct LCSettingsView: View {
             return
         }
         
-        guard let certTeamId = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword),
-              certTeamId == LCSharedUtils.teamIdentifier() else {
+        saveCertificate(certificateData: certificateData, password: certificatePassword, source: "file")
+    }
+
+    // Validate a PKCS#12 before storing it, so a wrong password or a certificate from another team
+    // is reported here instead of failing later during signing or app launch.
+    func saveCertificate(certificateData: Data, password: String, source: String) {
+        LCDiagLog.breadcrumb("cert import (\(source))")
+        guard let certTeamId = LCUtils.getCertTeamId(withKeyData: certificateData, password: password) else {
+            LCDiagLog.error(.signing, "cert import (\(source)): could not open PKCS#12, \(certificateData.count) bytes")
             errorInfo = "lc.settings.invalidCertError".loc
+            errorShow = true
+            return
+        }
+        if let lcTeamId = LCSharedUtils.teamIdentifier(), certTeamId != lcTeamId {
+            LCDiagLog.error(.signing, "cert import (\(source)): team mismatch, certificate \(certTeamId), LiveContainer \(lcTeamId)")
+            errorInfo = "lc.settings.invalidCertError".loc + "\n\nCertificate team: \(certTeamId)\nLiveContainer team: \(lcTeamId)"
             errorShow = true
             return
         }
 
         LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
+        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
         LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
-        certificateDataFound = true
-
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
+        certificateDataFound = true
+        LCDiagLog.info(.signing, "cert import (\(source)): saved, team \(certTeamId), app group \(LCSharedUtils.appGroupID() ?? "nil")")
+
+        LCUtils.validateCertificate { status, expirationDate, _, error in
+            LCDiagLog.info(.signing, "cert validation: status \(status), expires \(expirationDate?.description ?? "unknown"), error \(error?.localizedDescription ?? "none")")
+            if status == 1 {
+                errorInfo = "lc.jitlessDiag.certificateRevoked".loc
+                errorShow = true
+            } else if let expirationDate, expirationDate < Date() {
+                errorInfo = "The imported certificate expired on \(expirationDate.formatted()). Refresh it in \(storeName) and import it again."
+                errorShow = true
+            } else {
+                successInfo = "Certificate imported (team \(certTeamId))."
+                successShow = true
+            }
+        }
     }
     
     func importCertificateFromSideStore() async {
@@ -610,6 +638,7 @@ struct LCSettingsView: View {
                 let status = SecItemCopyMatching(query as CFDictionary, &item)
                 
                 guard status == errSecSuccess else {
+                    LCDiagLog.error(.signing, "cert import (built-in SideStore): keychain status \(status)")
                     if status == errSecItemNotFound {
                         errorInfo = "lc.settings.importCertFromBuiltinSideStore.certNotFounndErr".loc
                         errorShow = true
@@ -644,7 +673,7 @@ struct LCSettingsView: View {
                     password = pwd
                 }
                 
-                onSideStoreCertificateCallback(certificateData: data, password: password)
+                saveCertificate(certificateData: data, password: password, source: "built-in SideStore")
                 
                 return
             }
@@ -662,13 +691,12 @@ struct LCSettingsView: View {
             errorShow = true
             return
         }
-        await UIApplication.shared.open(url)
-    }
-    func onSideStoreCertificateCallback(certificateData: Data, password: String) {
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
-        certificateDataFound = true
+        LCDiagLog.info(.signing, "cert import: requesting certificate via \(storeScheme)://certificate")
+        if !(await UIApplication.shared.open(url)) {
+            LCDiagLog.error(.signing, "cert import: could not open \(storeScheme)://")
+            errorInfo = "Could not open \(storeName). Make sure it is installed, then try again."
+            errorShow = true
+        }
     }
     
     func removeCertificate() async {
@@ -718,9 +746,14 @@ struct LCSettingsView: View {
                 guard let encodedCert = queryItems["cert"]?.removingPercentEncoding,
                       let password = queryItems["password"],
                       let certData = Data(base64Encoded: encodedCert)
-                else { return }
+                else {
+                    LCDiagLog.error(.signing, "cert callback: missing or undecodable parameters, got \(queryItems.keys.sorted())")
+                    errorInfo = "The certificate returned by \(storeName) could not be read. Please try the import again."
+                    errorShow = true
+                    return
+                }
                 
-                onSideStoreCertificateCallback(certificateData: certData, password: password)
+                saveCertificate(certificateData: certData, password: password, source: "SideStore callback")
                 
             }
         }

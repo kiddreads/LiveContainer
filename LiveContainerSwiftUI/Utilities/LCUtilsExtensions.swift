@@ -3,6 +3,7 @@
 //  LiveContainer
 //
 //  Created by s s on 2026/3/20.
+//  Modified 2026-12 for a personal build.
 //
 
 import LocalAuthentication
@@ -10,7 +11,7 @@ import LocalAuthentication
 extension LCUtils {
     public static let appGroupUserDefault = UserDefaults.init(suiteName: LCSharedUtils.appGroupID()) ?? UserDefaults.standard
     
-    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
+    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, recursive: Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
             return
         }
@@ -26,8 +27,10 @@ extension LCUtils {
         
         // check if re-sign is needed
         // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
-        let fileURLs : [URL]
-        if isFolder.boolValue {
+        var fileURLs : [URL]
+        let folderName = tweakFolderUrl.lastPathComponent
+        // a .framework is a directory, but it is signed as a single tweak
+        if isFolder.boolValue && !folderName.hasSuffix(".framework") && !folderName.hasSuffix(".framework.disabled") {
             fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
         } else {
             fileURLs = [tweakFolderUrl]
@@ -35,8 +38,10 @@ extension LCUtils {
 
         var filesToSign: [URL] = []
         
-        for fileURL in fileURLs {
-            var fileURL = fileURL
+        var index = 0
+        while index < fileURLs.count {
+            var fileURL = fileURLs[index]
+            index += 1
             let attributes = try fm.attributesOfItem(atPath: fileURL.path)
             let fileType = attributes[.type] as? FileAttributeType
             if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
@@ -46,6 +51,10 @@ extension LCUtils {
             let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
             if(fileType == FileAttributeType.typeDirectory) {
                 if(!baseName.hasSuffix(".framework")) {
+                    // TweakLoader loads an app's tweak folder recursively, so subfolders need signing too
+                    if recursive && !name.hasSuffix(".disabled") {
+                        fileURLs += try fm.contentsOfDirectory(at: fileURL, includingPropertiesForKeys: nil)
+                    }
                     continue
                 }
                 guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
@@ -66,6 +75,7 @@ extension LCUtils {
         if filesToSign.isEmpty {
             return
         }
+        LCDiagLog.info(.signing, "signing \(filesToSign.count) tweak file(s) in \(tweakFolderUrl.lastPathComponent)")
         
         for fileURL in filesToSign {
             LCPatchAppBundleFixupARM64eSlice(fileURL)
@@ -219,8 +229,10 @@ extension LCUtils {
         
         guard let groupUserDefaults = UserDefaults(suiteName: LCSharedUtils.appGroupID()),
               let jitEnabler = JITEnablerType(rawValue: groupUserDefaults.integer(forKey: "LCJITEnablerType")) else {
+            LCDiagLog.error(.jit, "no JIT enabler configured")
             return false
         }
+        LCDiagLog.info(.jit, "requesting JIT via \(jitEnabler.displayName)")
         
         if(jitEnabler == .SideJITServer){
             guard

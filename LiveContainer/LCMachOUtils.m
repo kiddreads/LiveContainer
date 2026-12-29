@@ -3,6 +3,7 @@
 @import MachO;
 #import "../litehook/src/litehook.h"
 #import "LCUtils.h"
+#import "Tweaks/LCDiagLog.h"
 #include "dyld_cache_format.h"
 
 static uint32_t rnd32(uint32_t v, uint32_t r) {
@@ -241,11 +242,16 @@ int LCPatchExecSlice(const char *path, struct mach_header_64 *header, uint64_t s
 
 NSString *LCParseMachO(const char *path, bool readOnly, LCParseMachOCallback callback) {
     int fd = open(path, readOnly ? O_RDONLY : O_RDWR, (mode_t)readOnly ? 0400 : 0600);
-    struct stat s;
+    if (fd < 0) {
+        return [NSString stringWithFormat:@"Failed to open %s: %s", path, strerror(errno)];
+    }
+    struct stat s = {0};
     fstat(fd, &s);
     void *map = mmap(NULL, s.st_size, readOnly ? PROT_READ : (PROT_READ | PROT_WRITE), readOnly ? MAP_PRIVATE : MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
-        return [NSString stringWithFormat:@"Failed to map %s: %s", path, strerror(errno)];
+        NSString *error = [NSString stringWithFormat:@"Failed to map %s: %s", path, strerror(errno)];
+        close(fd);
+        return error;
     }
 
     uint32_t magic = *(uint32_t *)map;
@@ -263,6 +269,8 @@ NSString *LCParseMachO(const char *path, bool readOnly, LCParseMachOCallback cal
     } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
         callback(path, (struct mach_header_64 *)map, fd, map, s.st_size);
     } else {
+        munmap(map, s.st_size);
+        close(fd);
         return @"Not a Mach-O file";
     }
 
@@ -309,6 +317,13 @@ NSString *LCPatchMachOFixupARM64eSlice(const char *path) {
 
 void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL) {
     NSFileManager *fm = [NSFileManager defaultManager];
+    // tweak signing passes single files, which the enumerator below would not visit
+    NSNumber *isRegularFile = nil;
+    [bundleURL getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:nil];
+    if (isRegularFile.boolValue) {
+        LCPatchMachOFixupARM64eSlice(bundleURL.path.fileSystemRepresentation);
+        return;
+    }
     NSDirectoryEnumerator *enumerator = [fm enumeratorAtURL:bundleURL includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
     for (NSURL *fileURL in enumerator) {
         if ([fileURL.pathExtension isEqualToString:@"dylib"]) {
@@ -542,6 +557,7 @@ bool checkCodeSignature(const char* path) {
         siginfo.fs_blob_size  = codeSignatureCommand->datasize;
         int addFileSigsReault = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
         if ( addFileSigsReault == -1 ) {
+            LCLogDebug(LCLogCategorySigning, @"signature of %s rejected: %s", path, strerror(errno));
             ans = false;
             return;
         }
@@ -558,6 +574,7 @@ bool checkCodeSignature(const char* path) {
             ans = true;
             return;
         } else {
+            LCLogDebug(LCLogCategorySigning, @"library validation failed for %s: %s", path, messageBuffer);
             ans = false;
             return;
         }
