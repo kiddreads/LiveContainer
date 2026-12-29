@@ -33,7 +33,11 @@ workflows:
           xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj \
             -sdk iphoneos -arch arm64 -configuration Release \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee build.log | (xcpretty || cat)
-      - name: Create IPAs (upstream script)
+      - name: Wait for patched SideStore (kiddreads/SideStore lc-nightly)
+        script: |
+          url=https://github.com/kiddreads/SideStore/releases/download/lc-nightly/SideStore.ipa
+          for i in $(seq 1 60); do curl -fsIL -o /dev/null "$url" && exit 0; echo "waiting ($i)"; sleep 60; done; exit 1
+      - name: Create IPAs (upstream script, embeds our patched SideStore)
         script: HOMEBREW_NO_AUTO_UPDATE=1 sh .github/build_github.sh
     artifacts:
       - LiveContainer.ipa

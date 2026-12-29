@@ -11,8 +11,24 @@ on:
         required: false
 
 jobs:
+  # Personal build: wait (on a cheap Linux runner) until our patched SideStore
+  # "lc-nightly" release exists, so the macOS job doesn't sit idle holding a slot.
+  wait_for_sidestore:
+    name: Wait for patched SideStore (kiddreads/SideStore lc-nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: |
+          url=https://github.com/kiddreads/SideStore/releases/download/lc-nightly/SideStore.ipa
+          for i in $(seq 1 110); do
+            if curl -fsIL -o /dev/null "$url"; then echo "found $url"; exit 0; fi
+            echo "waiting for $url ($i)"; sleep 60
+          done
+          echo "::error::Patched SideStore IPA not available"; exit 1
+
   build:
     name: Build using xcodebuild command
+    needs: [wait_for_sidestore]
     runs-on: xcode-27
     env:
       scheme: LiveContainer

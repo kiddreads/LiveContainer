@@ -41,7 +41,12 @@ mv ./tmp/SideStoreSupport.framework Payload/LiveContainer.app/Frameworks
 
 # download SideStore
 cd tmp
-wget https://github.com/LiveContainer/SideStore/releases/download/nightly/SideStore.ipa
+# Personal build: embed OUR patched SideStore (kiddreads/SideStore branch lc-support,
+# = LiveContainer/SideStore LiveContainerSupport + sign-in crash fixes + diagnostics).
+# Override with SIDESTORE_IPA_URL if needed. No silent fallback to the unpatched upstream build.
+SIDESTORE_IPA_URL="${SIDESTORE_IPA_URL:-https://github.com/kiddreads/SideStore/releases/download/lc-nightly/SideStore.ipa}"
+echo "Embedding SideStore from $SIDESTORE_IPA_URL"
+curl -fL --retry 5 --retry-delay 10 -o SideStore.ipa "$SIDESTORE_IPA_URL"
 unzip SideStore.ipa
 cd ..
 
