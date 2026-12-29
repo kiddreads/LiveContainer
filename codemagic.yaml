@@ -42,4 +42,6 @@ workflows:
     artifacts:
       - LiveContainer.ipa
       - LiveContainer+SideStore.ipa
+      - LiveContainer+SideStore-lite.ipa
+      - LiveContainer+SideStore-min.ipa
       - build.log

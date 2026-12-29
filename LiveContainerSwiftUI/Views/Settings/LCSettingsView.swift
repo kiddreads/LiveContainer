@@ -603,6 +603,8 @@ struct LCSettingsView: View {
         LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
         LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
         LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        // Remember where it came from: only a certificate from the built-in SideStore is kept in sync automatically.
+        LCUtils.appGroupUserDefault.set(source, forKey: LCCertificateSync.sourceKey)
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
         certificateDataFound = true
         LCDiagLog.info(.signing, "cert import (\(source)): saved, team \(certTeamId), app group \(LCSharedUtils.appGroupID() ?? "nil")")
@@ -707,6 +709,7 @@ struct LCSettingsView: View {
         LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
         LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
         LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        LCUtils.appGroupUserDefault.set(nil, forKey: LCCertificateSync.sourceKey)
         certificateDataFound = false
 
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")

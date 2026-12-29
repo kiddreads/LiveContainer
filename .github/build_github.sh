@@ -79,3 +79,25 @@ ldid -S.github/sidelc/LiveWidgetExtension_adhoc.xml ./Payload/LiveContainer.app/
 
 # package
 zip -r "$scheme+SideStore.ipa" "Payload" -x "._*" -x ".DS_Store" -x "__MACOSX"
+
+# Personal build: free-account variants.
+# A free Apple account allows 10 App IDs per 7 days and 3 active sideloaded apps. Every .appex is its own
+# App ID, so the full IPA uses 5 (app + LaunchAppExtension, LiveProcess, ShareExtension, LiveWidget).
+# LiveContainer copes with missing extensions (Settings shows "LiveProcess is not installed", multitasking
+# reports "LiveProcess extension not found"), so these variants just leave them out:
+#   *+SideStore-lite.ipa: app + LiveProcess (2 App IDs, keeps multitasking)
+#   *+SideStore-min.ipa:  app only (1 App ID)
+make_variant() {
+    variant="$1"; shift
+    rm -rf variant && mkdir variant
+    cp -R Payload variant/Payload
+    for ext in "$@"; do
+        rm -rf "variant/Payload/LiveContainer.app/PlugIns/$ext.appex"
+    done
+    rmdir variant/Payload/LiveContainer.app/PlugIns 2>/dev/null || true
+    (cd variant && zip -qr "../$scheme+SideStore-$variant.ipa" Payload -x "._*" -x ".DS_Store" -x "__MACOSX")
+    rm -rf variant
+}
+make_variant lite LaunchAppExtension ShareExtension LiveWidgetExtension
+make_variant min LaunchAppExtension ShareExtension LiveWidgetExtension LiveProcess
+ls -la "$scheme"*.ipa

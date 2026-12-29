@@ -30,6 +30,9 @@ import Intents
             LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
             LCUtils.appGroupUserDefault.setValue(UIDevice.current.buildVersion, forKey: "LCLastIOSBuildVersion")
         }
+
+        // Personal build: pick up a new certificate after the built-in SideStore re-provisions or refreshes.
+        LCCertificateSync.start()
         
         return true
     }

@@ -98,6 +98,14 @@ jobs:
           name: ${{ env.scheme }}+SideStore.ipa
           path: ${{ env.scheme }}+SideStore.ipa
 
+      - name: Upload free-account variants (lite = app + LiveProcess, min = app only)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.scheme }}+SideStore-free-variants
+          path: |
+            ${{ env.scheme }}+SideStore-lite.ipa
+            ${{ env.scheme }}+SideStore-min.ipa
+
   release__nightly:
     name: Nightly Release
     permissions:
