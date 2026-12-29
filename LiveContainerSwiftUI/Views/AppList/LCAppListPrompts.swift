@@ -106,8 +106,10 @@ extension LCAppListViewController {
         let navigation = UINavigationController(rootViewController: log)
         navigation.presentationController?.delegate = log
         sharedModel.isJITModalOpen = true
+        LCDiagLog.info(.jit, "asking for JIT to launch \(appName)")
         let enableJIT = Task { [weak log] in
             _ = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { [weak log] message in
+                LCDiagLog.info(.jit, message)
                 Task { @MainActor in log?.append(message) }
             }
         }

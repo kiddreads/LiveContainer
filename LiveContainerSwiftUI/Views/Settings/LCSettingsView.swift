@@ -287,6 +287,11 @@ struct LCSettingsView: View {
                     } label: {
                         Text("lc.settings.dataManagement".loc)
                     }
+                    NavigationLink {
+                        LCLogsView()
+                    } label: {
+                        Text("Logs")
+                    }
                 }
                 
                 Section {

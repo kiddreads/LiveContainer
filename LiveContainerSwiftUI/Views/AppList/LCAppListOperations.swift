@@ -105,6 +105,8 @@ extension LCAppListViewController {
 
     func installIpaFile(_ url:URL) async throws {
         let fm = FileManager()
+        LCDiagLog.breadcrumb("install: extracting \(url.lastPathComponent)")
+        LCDiagLog.info(.install, "installing \(url.lastPathComponent)")
 
         let progress = Progress.discreteProgress(totalUnitCount: 100)
         installProgress.progress = 0
@@ -122,6 +124,7 @@ extension LCAppListViewController {
 
         // decompress
         guard await decompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {
+            LCDiagLog.error(.install, "cannot extract \(url.lastPathComponent)")
             throw "lc.appList.urlFileIsNotIpaError".loc
         }
 
@@ -197,6 +200,8 @@ extension LCAppListViewController {
             }
         }
         // Move it!
+        LCDiagLog.breadcrumb("install: moving and signing \(appRelativePath)")
+        LCDiagLog.info(.install, "installing as \(appRelativePath), replacing existing: \(appToReplace != nil)")
         try fm.moveItem(at: appFolderPath, to: outputFolder)
         let finalNewApp = LCAppInfo(bundlePath: outputFolder.path)
         finalNewApp?.relativeBundlePath = appRelativePath
@@ -221,6 +226,8 @@ extension LCAppListViewController {
                 if let signProgress { progress.addChild(signProgress, withPendingUnitCount: 20) }
             }, forceSign: false)
         })
+
+        LCDiagLog.info(.install, "installed \(appRelativePath), signed: \(signSuccess), error: \(signError ?? "none")")
 
         // Preserve the option to install an unsigned app.
         if let signError {
@@ -341,6 +348,8 @@ extension LCAppListViewController {
         defer {
             installing = false
         }
+        // no query string: download links often carry tokens
+        LCDiagLog.info(.install, "install request: \(installUrl.isFileURL ? "file" : installUrl.host ?? "?") \(installUrl.lastPathComponent)")
 
         if installUrl.isFileURL {
             // install from local, we directly call local install method
@@ -388,6 +397,7 @@ extension LCAppListViewController {
             do {
                 try await installIpaFile(installUrl)
             } catch {
+                LCDiagLog.error(.install, "install failed: \(error.localizedDescription)")
                 showError(error.localizedDescription)
             }
 
@@ -421,6 +431,7 @@ extension LCAppListViewController {
             try await installIpaFile(destinationURL)
             try fileManager.removeItem(at: destinationURL)
         } catch {
+            LCDiagLog.error(.network, "download or install failed: \(error.localizedDescription)")
             showError(error.localizedDescription)
         }
 
@@ -485,6 +496,7 @@ extension LCAppListViewController {
             let encodedData = script?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
 
             if let jitEnabler = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) {
+                LCDiagLog.info(.jit, "enabling JIT for pid \(pid) (\(appName)) with \(jitEnabler.displayName)")
                 if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
                     let encoded = encodedData.map { "&script=\($0)" } ?? ""
                     if jitEnabler == .StosDebugLC {

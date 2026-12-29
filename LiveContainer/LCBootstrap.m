@@ -1,3 +1,4 @@
+// Modified 2026-12 for a personal build.
 #import "FoundationPrivate.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include "../litehook/src/litehook.h"
 #import "Tweaks/Tweaks.h"
+#import "Tweaks/LCDiagLog.h"
 #include <mach-o/ldsyms.h>
 
 extern char **environ;
@@ -331,6 +333,7 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
 
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
+    [LCDiagLog breadcrumb:[NSString stringWithFormat:@"guest launch: preparing %@", selectedApp ?: @"SideStore"]];
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
@@ -341,6 +344,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
 #endif
         // First of all, let's check if we have JIT
+        LCLog(LCLogCategoryJIT, @"no certificate, waiting for JIT");
         for (int i = 0; i < 10 && !checkJITEnabled(); i++) {
             usleep(1000*100);
         }
@@ -447,6 +451,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries
     bool isJitEnabled = checkJITEnabled();
+    LCLog(LCLogCategoryJIT, @"JIT enabled: %d, certificate present: %d", isJitEnabled, LCSharedUtils.certificatePassword != nil);
     if (isJitEnabled) {
         init_bypassDyldLibValidation();
     }
@@ -591,6 +596,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     // hook NSUserDefault before running libraries' initializers
+    [LCDiagLog breadcrumb:@"guest launch: installing hooks"];
     NUDGuestHooksInit();
     if ([guestAppInfo[@"helperProcessesSupport"] boolValue]) {
         NSExtensionGuestHooksInit(appBundle.bundleURL, [NSURL fileURLWithPath:newHomePath isDirectory:YES]);
@@ -660,6 +666,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     BOOL is27up = false;
     if(@available(iOS 27, *)) { is27up = true; }
+    [LCDiagLog breadcrumb:[NSString stringWithFormat:@"guest launch: dlopen %@", appBundle.executablePath.lastPathComponent]];
     if(is27up && [guestAppInfo[@"segCountMismatch"] boolValue]) {
         bypass_linkedit_checks(dlopenBlock);
     } else {
@@ -706,6 +713,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     [NSUserDefaults performSelector:@selector(initialize)];
 
     // Attempt to load the bundle. 32-bit bundle will always fail because of 32-bit main executable, so ignore it
+    [LCDiagLog breadcrumb:@"guest launch: loading bundle"];
     if (!is32bit && ![appBundle loadAndReturnError:&error]) {
         appError = error.localizedDescription;
         NSLog(@"[LCBootstrap] loading bundle failed: %@", error);
@@ -725,6 +733,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
+    [LCDiagLog breadcrumb:[NSString stringWithFormat:@"guest launch: running main of %@", selectedApp ?: @"SideStore"]];
+    LCLog(LCLogCategoryGuestLaunch, @"jumping to main of %@", selectedApp ?: @"SideStore");
     int ret;
     if(!is32bit) {
         argv[0] = (char *)appExecPath;
@@ -882,7 +892,17 @@ int LiveContainerMain(int argc, char *argv[]) {
 
     }
     NSSetUncaughtExceptionHandler(&exceptionHandler);
+    // set up after exceptionHandler so that it gets chained, and before any guest code runs
+    NSString *logDirectory;
+    if(isLiveProcess && lcAppGroupPath) {
+        // LiveProcess cannot write to LiveContainer's private Documents
+        logDirectory = [lcAppGroupPath stringByAppendingPathComponent:@"LiveContainer/Logs"];
+    } else {
+        logDirectory = [NSString stringWithFormat:@"%s/Documents/Logs", getenv(isLiveProcess ? "HOME" : "LC_HOME_PATH")];
+    }
+    [LCDiagLog setupWithDirectory:logDirectory name:isLiveProcess ? @"liveprocess" : @"livecontainer"];
     if (selectedApp || isSideStore) {
+        LCLog(LCLogCategoryGuestLaunch, @"launching %@, container %@", selectedApp ?: @"SideStore", selectedContainer);
         [lcUserDefaults removeObjectForKey:@"selected"];
         [lcUserDefaults removeObjectForKey:@"selectedContainer"];
         if(launchUrl) {
@@ -891,6 +911,7 @@ int LiveContainerMain(int argc, char *argv[]) {
         }
         NSString *appError = invokeAppMain(selectedApp, selectedContainer, argc, argv);
         if (appError) {
+            LCLogError(LCLogCategoryGuestLaunch, @"launch ended: %@", appError);
             if(isLiveProcess) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                     NSExtensionContext *context = [NSClassFromString(@"LiveProcessHandler") extensionContext];
