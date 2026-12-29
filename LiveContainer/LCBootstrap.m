@@ -494,7 +494,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
                     bool access = [bookmarkURL startAccessingSecurityScopedResource];
                     if(!bookmarkURL || !access) {
-                        return [@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@" stringByAppendingString:err.localizedDescription];
+                        // err is nil when the bookmark resolves but access is denied
+                        return [NSString stringWithFormat:@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@", err.localizedDescription ?: @""];
                     }
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }

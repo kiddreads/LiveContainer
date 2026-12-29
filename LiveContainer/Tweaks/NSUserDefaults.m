@@ -3,6 +3,7 @@
 //  LiveContainer
 //
 //  Created by s s on 2024/11/29.
+//  Modified 2026-12 for a personal build.
 //
 
 #import "FoundationPrivate.h"
@@ -11,6 +12,7 @@
 #import "utils.h"
 #import "../../litehook/src/litehook.h"
 #include "Tweaks.h"
+#import "LCDiagLog.h"
 @import ObjectiveC;
 @import MachO;
 
@@ -58,11 +60,21 @@ void NUDGuestHooksInit(void) {
     CFStringRef* _CFPrefsCurrentAppIdentifierCache = getCachedSymbol(@"__CFPrefsCurrentAppIdentifierCache", coreFoundationHeader);
     if(!_CFPrefsCurrentAppIdentifierCache) {
         _CFPrefsCurrentAppIdentifierCache = litehook_find_dsc_symbol(coreFoundationPath, "__CFPrefsCurrentAppIdentifierCache");
-        uint64_t offset = (uint64_t)((void*)_CFPrefsCurrentAppIdentifierCache - (void*)coreFoundationHeader);
-        saveCachedSymbol(@"__CFPrefsCurrentAppIdentifierCache", coreFoundationHeader, offset);
+        // never cache a failed lookup
+        if(_CFPrefsCurrentAppIdentifierCache) {
+            uint64_t offset = (uint64_t)((void*)_CFPrefsCurrentAppIdentifierCache - (void*)coreFoundationHeader);
+            saveCachedSymbol(@"__CFPrefsCurrentAppIdentifierCache", coreFoundationHeader, offset);
+        }
     }
-    [NSUserDefaults.lcUserDefaults _setIdentifier:(__bridge NSString*)CFStringCreateCopy(nil, *_CFPrefsCurrentAppIdentifierCache)];
-    *_CFPrefsCurrentAppIdentifierCache = (__bridge CFStringRef)NSUserDefaults.lcGuestAppId;
+    if(_CFPrefsCurrentAppIdentifierCache) {
+        if(*_CFPrefsCurrentAppIdentifierCache) {
+            [NSUserDefaults.lcUserDefaults _setIdentifier:(__bridge NSString*)CFStringCreateCopy(nil, *_CFPrefsCurrentAppIdentifierCache)];
+        }
+        *_CFPrefsCurrentAppIdentifierCache = (__bridge CFStringRef)NSUserDefaults.lcGuestAppId;
+    } else {
+        // start the app anyway instead of crashing (#1722, #1723)
+        LCLogError(LCLogCategoryGuestLaunch, @"__CFPrefsCurrentAppIdentifierCache not found, preferences of the guest app are not fully redirected");
+    }
 #else
     // FIXME: for now we skip overwriting _CFPrefsCurrentAppIdentifierCache on simulator, since there is no way to find private symbol
 #endif
@@ -78,12 +90,17 @@ void NUDGuestHooksInit(void) {
         CFMutableArrayRef* _CFBundleUserLanguages = getCachedSymbol(@"__CFBundleUserLanguages", coreFoundationHeader);
         if(!_CFBundleUserLanguages) {
             _CFBundleUserLanguages = litehook_find_dsc_symbol(coreFoundationPath, "__CFBundleUserLanguages");
-            uint64_t offset = (uint64_t)((void*)_CFBundleUserLanguages - (void*)coreFoundationHeader);
-            saveCachedSymbol(@"__CFBundleUserLanguages", coreFoundationHeader, offset);
+            if(_CFBundleUserLanguages) {
+                uint64_t offset = (uint64_t)((void*)_CFBundleUserLanguages - (void*)coreFoundationHeader);
+                saveCachedSymbol(@"__CFBundleUserLanguages", coreFoundationHeader, offset);
+            }
         }
         // set _CFBundleUserLanguages to selected languages
-        NSMutableArray* newUserLanguages = [NSMutableArray arrayWithObjects:selectedLanguage, nil];
-        *_CFBundleUserLanguages = (__bridge CFMutableArrayRef)newUserLanguages;
+        if(_CFBundleUserLanguages) {
+            NSMutableArray* newUserLanguages = [NSMutableArray arrayWithObjects:selectedLanguage, nil];
+            // CoreFoundation expects to own the array
+            *_CFBundleUserLanguages = (__bridge_retained CFMutableArrayRef)newUserLanguages;
+        }
     } else {
         [newStandardUserDefaults removeObjectForKey:@"AppleLanguages"];
     }
