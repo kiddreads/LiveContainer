@@ -82,6 +82,15 @@ jobs:
         with:
           name: ${{ env.archive_path }}.xcarchive.tar
           path: ${{ env.archive_path }}.xcarchive.tar
+      - name: Cargo cache (JITKit)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            JITKit/target
+          key: cargo-jit-${{ hashFiles('JITKit/Cargo.toml', 'JITKit/Cargo.lock') }}
+          restore-keys: cargo-jit-
       - name: Create IPA
         run: |
           sh .github/build_github.sh

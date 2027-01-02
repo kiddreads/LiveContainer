@@ -19,6 +19,8 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     case SideStore = 4
     case StosDebug = 5
     case StosDebugLC = 6
+    // LiveContainer itself, over JITKit. LCBuiltInJIT.m knows this number.
+    case BuiltIn = 7
     
     var displayName: String {
         switch self {
@@ -29,6 +31,7 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
         case .SideStore: "SideStore"
         case .JITStreamerEBLegacy: "JitStreamer-EB (Relaunch)"
         case .SideJITServer: "SideJITServer/JITStreamer 2.0"
+        case .BuiltIn: "Built in"
         }
     }
 }
@@ -189,6 +192,10 @@ struct LCSettingsView: View {
                     Text("JIT")
                 } footer: {
                     Text("lc.settings.JitDesc".loc)
+                }
+                
+                if JITEnabler == .BuiltIn {
+                    LCBuiltInJITSettingsView()
                 }
                 
                 Section {

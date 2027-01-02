@@ -234,7 +234,21 @@ extension LCUtils {
         }
         LCDiagLog.info(.jit, "requesting JIT via \(jitEnabler.displayName)")
         
-        if(jitEnabler == .SideJITServer){
+        if jitEnabler == .BuiltIn {
+            // only reached for an app in LiveContainer's own process (multitask: jitLaunch(withPID:))
+            if LCBuiltInJIT.hasTXM() {
+                onServerMessage?("On this device, Built in JIT only works for apps opened in multitask mode (not Classic Mode or 32-bit apps).")
+                return false
+            }
+            if let problem = await LCBuiltInJITService.shared.prepare({ line in onServerMessage?(line) }) {
+                onServerMessage?(problem)
+                return false
+            }
+            // the guest boot attaches to itself before loading the app
+            UserDefaults.standard.set(true, forKey: "LCBuiltInJITOnce")
+            onServerMessage?("Ready. JIT turns on as the app starts.")
+            return true
+        } else if(jitEnabler == .SideJITServer){
             guard
                   let sideJITServerAddress = groupUserDefaults.string(forKey: "LCSideJITServerAddress"),
                   let deviceUDID = groupUserDefaults.string(forKey: "LCDeviceUDID"),

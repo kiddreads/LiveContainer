@@ -2,6 +2,7 @@
 #import "FoundationPrivate.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
+#import "LCBuiltInJIT.h"
 #import "UIKitPrivate.h"
 #import "utils.h"
 
@@ -101,6 +102,22 @@ static BOOL checkJITEnabled() {
     csops(getpid(), 0, &flags, sizeof(flags));
     return (flags & CS_DEBUGGED) != 0;
 #endif
+}
+
+// Built-in JIT for a guest in LiveContainer's own process: attach to ourselves before loading it.
+// Returns nil when there is nothing to do or it worked, else what to tell the user.
+static NSString *turnOnBuiltInJIT(void) {
+    if (isLiveProcess || checkJITEnabled() || [lcUserDefaults boolForKey:@"LCIgnoreJITOnLaunch"]
+        || !LCBuiltInJIT.isSelected || !LCBuiltInJIT.isIncluded) {
+        return nil;
+    }
+    if (LCBuiltInJIT.hasTXM) {
+        return @"On this device, Built in JIT only works for apps opened in multitask mode (not Classic Mode or 32-bit apps). Turn on multitask for this app, or choose another JIT enabler.";
+    }
+    LCLog(LCLogCategoryJIT, @"turning on JIT with the built-in enabler");
+    [LCDiagLog breadcrumb:@"guest launch: built-in JIT"];
+    NSString *failure = [LCBuiltInJIT attachToThisProcess];
+    return failure ? [@"Built in JIT: " stringByAppendingString:failure] : nil;
 }
 
 static uint64_t rnd64(uint64_t v, uint64_t r) {
@@ -343,6 +360,12 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             return @"JITLess mode is required since iOS 26. Please set it up in settings. \nPlease go to LiveContainer settings -> tap \"Import Certificate from SideStore\" / \"Import Certificate\"";
         }
 #endif
+        if (isLiveProcess) {
+            [LCBuiltInJIT waitForDebuggerIfExpectedForContainer:selectedContainer];
+        } else {
+            NSString *builtInError = turnOnBuiltInJIT();
+            if (builtInError) return builtInError;
+        }
         // First of all, let's check if we have JIT
         LCLog(LCLogCategoryJIT, @"no certificate, waiting for JIT");
         for (int i = 0; i < 10 && !checkJITEnabled(); i++) {
@@ -447,6 +470,21 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
         NSString *target = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
         symlink(target.UTF8String, tweakLoaderPath.UTF8String);
+    }
+
+    // Built-in JIT, before the checks below: wait for LiveContainer's debugger (multitask), or
+    // attach to ourselves when this app needs JIT
+    if (!isSideStore) {
+        if (isLiveProcess) {
+            [LCBuiltInJIT waitForDebuggerIfExpectedForContainer:dataUUID];
+        } else {
+            bool asked = [lcUserDefaults boolForKey:@"LCBuiltInJITOnce"];
+            [lcUserDefaults removeObjectForKey:@"LCBuiltInJITOnce"];
+            if (asked || [guestAppInfo[@"isJITNeeded"] boolValue] || [guestAppInfo[@"is32bit"] boolValue]) {
+                NSString *builtInError = turnOnBuiltInJIT();
+                if (builtInError) return builtInError;
+            }
+        }
     }
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries

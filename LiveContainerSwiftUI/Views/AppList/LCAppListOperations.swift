@@ -492,6 +492,16 @@ extension LCAppListViewController {
     }
 
     func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
+        if LCBuiltInJIT.isSelected() {
+            LCDiagLog.info(.jit, "enabling JIT for pid \(pid) (\(appName)) with the built-in enabler")
+            if let script, !script.isEmpty {
+                LCDiagLog.info(.jit, "\(appName) has its own JIT script; Built in runs the universal protocol only")
+            }
+            if let problem = await LCBuiltInJITService.shared.attach(pid: Int32(pid)) {
+                await MainActor.run { showError("Built in JIT: " + problem) }
+            }
+            return
+        }
         await MainActor.run {
             let encodedData = script?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
 

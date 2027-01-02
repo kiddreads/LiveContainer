@@ -6,6 +6,9 @@ brew install ldid
 # move lc to working folder
 mv "$archive_path.xcarchive/Products/Applications" Payload
 
+# Personal build: the "Built in" JIT enabler, in every IPA made below
+sh .github/build_jitkit.sh Payload/LiveContainer.app/Frameworks || exit 1
+
 # temporarily move sidestore support framrwork to tmp before zip
 mkdir tmp
 mv Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework ./tmp

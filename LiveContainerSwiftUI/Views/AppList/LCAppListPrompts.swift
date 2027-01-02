@@ -108,9 +108,15 @@ extension LCAppListViewController {
         sharedModel.isJITModalOpen = true
         LCDiagLog.info(.jit, "asking for JIT to launch \(appName)")
         let enableJIT = Task { [weak log] in
-            _ = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { [weak log] message in
+            let ready = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { [weak log] message in
                 LCDiagLog.info(.jit, message)
                 Task { @MainActor in log?.append(message) }
+            }
+            // Built in: nothing to wait for in another app, so launch right away
+            if ready && LCBuiltInJIT.isSelected() {
+                // let the sheet finish appearing: UIKit drops a dismiss during the animation
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if !Task.isCancelled { await log?.finish(true) }
             }
         }
         let launch = await withCheckedContinuation { continuation in
@@ -122,6 +128,7 @@ extension LCAppListViewController {
             LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
         } else {
             UserDefaults.standard.removeObject(forKey: "selected")
+            UserDefaults.standard.removeObject(forKey: "LCBuiltInJITOnce")
             enableJIT.cancel()
         }
     }
@@ -152,7 +159,7 @@ private final class LCJITLogController: UIViewController, UIAdaptivePresentation
         textView.text += message + "\n"
     }
 
-    private func finish(_ launch: Bool) {
+    fileprivate func finish(_ launch: Bool) {
         let result = completion
         completion = nil
         dismiss(animated: true) { result?.resume(returning: launch) }

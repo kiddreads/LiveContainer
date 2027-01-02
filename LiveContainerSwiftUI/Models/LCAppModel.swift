@@ -244,7 +244,14 @@ public class LCAppModel: NSObject, ObservableObject {
         let currentDataFolder = containerFolderName ?? uiSelectedContainer?.folderName
         
         let classicMode = appInfo.defaultClassicMode
-        let multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
+        // With TXM, "Built in" JIT keeps a debugger attached, which it can only do to an app in its
+        // own process: such an app is opened in multitask mode whatever its setting says.
+        var builtInNeedsOwnProcess = false
+        if #available(iOS 17.4, *) {
+            builtInNeedsOwnProcess = (forceJIT ?? (appInfo.isJITNeeded || appInfo.is32bit))
+                && LCBuiltInJIT.isSelected() && LCBuiltInJIT.hasTXM()
+        }
+        let multitask = classicMode == 0 ? (builtInNeedsOwnProcess || (multitask ?? shouldLaunchInMultitaskMode)) : false
         
         if MultitaskManager.isMultitasking() || multitask,
            let currentDataFolder {
@@ -352,6 +359,20 @@ public class LCAppModel: NSObject, ObservableObject {
 #endif
         if jitNeeded {
             if multitask, #available(iOS 17.4, *) {
+                // Built in: get everything ready first, then have the app's process wait for the
+                // debugger before it loads the app
+                if LCBuiltInJIT.isSelected() {
+                    if let problem = await LCBuiltInJITService.shared.prepare() {
+                        // not launching: or LiveContainer's next start would open the app
+                        for key in ["selected", "selectedContainer", "launchAppUrlScheme"] {
+                            UserDefaults.standard.removeObject(forKey: key)
+                        }
+                        throw "Built in JIT: " + problem
+                    }
+                    if let folder = uiSelectedContainer?.folderName {
+                        await LCBuiltInJITService.shared.expectDebugger(container: folder)
+                    }
+                }
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
                         if let error {

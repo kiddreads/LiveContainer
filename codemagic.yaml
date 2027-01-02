@@ -1,6 +1,7 @@
 # Personal build: unsigned LiveContainer + LiveContainer+SideStore IPAs on Codemagic.
 # Mirrors upstream .github/workflows/build.yml (xcodebuild archive + .github/build_github.sh).
-# LiveContainer has no Rust/CocoaPods step; caching covers SwiftPM and DerivedData.
+# The IPA script also builds JITKit with Rust (.github/build_jitkit.sh); caching covers SwiftPM,
+# DerivedData and Cargo's downloads.
 workflows:
   livecontainer-unsigned:
     name: LiveContainer unsigned IPA
@@ -24,6 +25,7 @@ workflows:
         - $HOME/Library/Caches/org.swift.swiftpm
         - $HOME/Library/org.swift.swiftpm
         - $HOME/Library/Caches/Homebrew
+        - $HOME/.cargo/registry
     scripts:
       - name: Submodules
         script: git submodule update --init --recursive --depth 1
